@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>BlockStar</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    body {
+      background: radial-gradient(circle at top, #1e1b4b, #090d16);
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      overflow: hidden;
+    }
+    .hud {
+      width: 100%;
+      max-width: 540px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 12px;
+      padding: 8px 14px;
+      margin-bottom: 10px;
+      font-size: 14px;
+      font-weight: 700;
+    }
+    .hud span b { color: #38bdf8; }
+    .hud .best b { color: #facc15; }
+    .actions { display: flex; gap: 6px; }
+    button {
+      background: #7c3aed;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: #6d28d9; }
+    .wrap {
+      width: 100%;
+      max-width: 540px;
+      aspect-ratio: 3 / 4;
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      border: 1px solid rgba(167, 139, 250, 0.35);
+      touch-action: none;
+    }
+    canvas { width: 100%; height: 100%; display: block; background: #0b1120; }
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      text-align: center;
+      padding: 20px;
+    }
+    .overlay.hidden { display: none; }
+    .overlay h1 { font-size: 32px; letter-spacing: 1px; color: #c4b5fd; }
+    .overlay p { font-size: 14px; color: #cbd5e1; max-width: 320px; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <span>Xal: <b id="score">0</b></span>
+    <span>Səviyyə: <b id="level">1</b></span>
+    <span>Can: <b id="lives">3</b></span>
+    <span class="best">Rekord: <b id="best">0</b></span>
+    <div class="actions">
+      <button id="pauseBtn">Pauza</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <canvas id="game" width="540" height="720"></canvas>
+    <div class="overlay" id="overlay">
+      <h1 id="ovTitle">BlockStar</h1>
+      <p id="ovDesc">Bütün blokları qır, bonusları topla və ulduz kimi səviyyələri keç!</p>
+      <button id="startBtn">Oyuna Başla</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+
+    const scoreEl = document.getElementById("score");
+    const levelEl = document.getElementById("level");
+    const livesEl = document.getElementById("lives");
+    const bestEl = document.getElementById("best");
+    const overlay = document.getElementById("overlay");
+    const ovTitle = document.getElementById("ovTitle");
+    const ovDesc = document.getElementById("ovDesc");
+    const startBtn = document.getElementById("startBtn");
+    const pauseBtn = document.getElementById("pauseBtn");
+
+    const COLORS = ["#f43f5e", "#f97316", "#facc15", "#22c55e", "#06b6d4", "#8b5cf6"];
+
+    let bestScore = Number(localStorage.getItem("blockstar_best") || 0);
+    bestEl.textContent = bestScore;
+
+    let state = "menu"; // menu | playing | paused | gameover
+    let score = 0;
+    let level = 1;
+    let lives = 3;
+
+    const paddle = { w: 105, h: 16, x: W / 2 - 52.5, y: H - 56, speed: 8.5 };
+    let balls = [];
+    let bricks = [];
+    let powerups = [];
+    let particles = [];
+    let keys = {};
+
+    function createBalls() {
+      balls = [{
+        x: W / 2,
+        y: paddle.y - 12,
+        r: 9,
+        vx: (Math.random() < 0.5 ? -1 : 1) * (4.2 + level * 0.35),
+        vy: -(5.2 + level * 0.4)
+      }];
+    }
+
+    function createLevel(lvl) {
+      bricks = [];
+      powerups = [];
+      const rows = Math.min(4 + lvl, 8);
+      const cols = 8;
+      const gap = 8;
+      const padX = 22;
+      const bw = (W - padX * 2 - gap * (cols - 1)) / cols;
+      const bh = 24;
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const hp = (lvl >= 2 && r === 0 && (c + lvl) % 2 === 0) ? 2 : 1;
+          bricks.push({
+            x: padX + c * (bw + gap),
+            y: 68 + r * (bh + gap),
+            w: bw,
+            h: bh,
+            hp,
+            color: COLORS[r % COLORS.length]
+          });
+        }
+      }
+      paddle.w = Math.max(76, 108 - (lvl - 1) * 4);
+      createBalls();
+    }
+
+    function spawnParticles(x, y, color) {
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 1.5 + Math.random() * 4;
+        particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 24, color });
+      }
+    }
+
+    function maybeSpawnPowerup(x, y) {
+      if (Math.random() > 0.22) return;
+      const types = ["W", "M", "+1"];
+      const type = types[Math.floor(Math.random() * types.length)];
+      powerups.push({ x, y, vy: 2.7, type });
+    }
+
+    function updateHUD() {
+      scoreEl.textContent = score;
+      levelEl.textContent = level;
+      livesEl.textContent = lives;
+      if (score > bestScore) {
+        bestScore = score;
+        localStorage.setItem("blockstar_best", String(bestScore));
+      }
+      bestEl.textContent = bestScore;
+    }
+
+    function startGame() {
+      score = 0;
+      level = 1;
+      lives = 3;
+      particles = [];
+      createLevel(level);
+      updateHUD();
+      state = "playing";
+      overlay.classList.add("hidden");
+    }
+
+    startBtn.addEventListener("click", startGame);
+    pauseBtn.addEventListener("click", () => {
+      if (state === "playing") {
+        state = "paused";
+        ovTitle.textContent = "Pauza";
+        ovDesc.textContent = "Davam etmək üçün düyməyə bas.";
+        startBtn.textContent = "Davam Et";
+        overlay.classList.remove("hidden");
+      } else if (state === "paused") {
+        state = "playing";
+        overlay.classList.add("hidden");
+      }
+    });
+
+    window.addEventListener("keydown", e => keys[e.code] = true);
+    window.addEventListener("keyup", e => keys[e.code] = false);
+
+    function setPaddleFromClientX(clientX) {
+      const rect = canvas.getBoundingClientRect();
+      const x = ((clientX - rect.left) / rect.width) * W;
+      paddle.x = Math.max(0, Math.min(W - paddle.w, x - paddle.w / 2));
+    }
+
+    canvas.addEventListener("pointermove", e => {
+      if (state === "playing") setPaddleFromClientX(e.clientX);
+    });
+    canvas.addEventListener("pointerdown", e => {
+      if (state === "playing") setPaddleFromClientX(e.clientX);
+    });
+
+    function update() {
+      if (state !== "playing") return;
+
+      if (keys["ArrowLeft"] || keys["KeyA"]) paddle.x -= paddle.speed;
+      if (keys["ArrowRight"] || keys["KeyD"]) paddle.x += paddle.speed;
+      paddle.x = Math.max(0, Math.min(W - paddle.w, paddle.x));
+
+      // Balls
+      for (let i = balls.length - 1; i >= 0; i--) {
+        const b = balls[i];
+        b.x += b.vx;
+        b.y += b.vy;
+
+        if (b.x - b.r < 0) { b.x = b.r; b.vx = Math.abs(b.vx); }
+        if (b.x + b.r > W) { b.x = W - b.r; b.vx = -Math.abs(b.vx); }
+        if (b.y - b.r < 0) { b.y = b.r; b.vy = Math.abs(b.vy); }
+
+        // Paddle collision
+        if (
+          b.vy > 0 &&
+          b.y + b.r >= paddle.y &&
+          b.y - b.r <= paddle.y + paddle.h &&
+          b.x >= paddle.x - b.r &&
+          b.x <= paddle.x + paddle.w + b.r
+        ) {
+          const hit = (b.x - (paddle.x + paddle.w / 2)) / (paddle.w / 2);
+          const speed = Math.hypot(b.vx, b.vy);
+          const angle = hit * (Math.PI / 3);
+          b.vx = Math.sin(angle) * speed;
+          b.vy = -Math.cos(angle) * speed;
+        }
+
+        // Bricks collision
+        for (let j = bricks.length - 1; j >= 0; j--) {
+          const br = bricks[j];
+          if (
+            b.x + b.r > br.x &&
+            b.x - b.r < br.x + br.w &&
+            b.y + b.r > br.y &&
+            b.y - b.r < br.y + br.h
+          ) {
+            b.vy = -b.vy;
+            br.hp--;
+            spawnParticles(b.x, b.y, br.color);
+            if (br.hp <= 0) {
+              score += 10 * level;
+              maybeSpawnPowerup(br.x + br.w / 2, br.y + br.h / 2);
+              bricks.splice(j, 1);
+            } else {
+              score += 5;
+            }
+            updateHUD();
+            break;
+          }
+        }
+
+        if (b.y - b.r > H) balls.splice(i, 1);
+      }
+
+      if (balls.length === 0) {
+        lives--;
+        updateHUD();
+        if (lives <= 0) {
+          state = "gameover";
+          ovTitle.textContent = "Oyun Bitdi";
+          ovDesc.textContent = `Yekun xalın: ${score} | Səviyyə: ${level}`;
+          startBtn.textContent = "Yenidən Oyna";
+          overlay.classList.remove("hidden");
+        } else {
+          createBalls();
+        }
+      }
+
+      // Powerups
+      for (let i = powerups.length - 1; i >= 0; i--) {
+        const p = powerups[i];
+        p.y += p.vy;
+        if (
+          p.y + 12 >= paddle.y &&
+          p.y - 12 <= paddle.y + paddle.h &&
+          p.x >= paddle.x &&
+          p.x <= paddle.x + paddle.w
+        ) {
+          if (p.type === "W") paddle.w = Math.min(175, paddle.w + 35);
+          if (p.type === "M" && balls.length < 5) {
+            const base = balls[0] || { x: paddle.x + paddle.w / 2, y: paddle.y - 14, vx: 3, vy: -5 };
+            balls.push({ x: base.x, y: base.y, r: 9, vx: -base.vx || -3.5, vy: base.vy });
+            balls.push({ x: base.x, y: base.y, r: 9, vx: base.vx || 3.5, vy: base.vy });
+          }
+          if (p.type === "+1") { lives++; updateHUD(); }
+          score += 25;
+          updateHUD();
+          powerups.splice(i, 1);
+          continue;
+        }
+        if (p.y > H + 20) powerups.splice(i, 1);
+      }
+
+      // Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const pt = particles[i];
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+        pt.life--;
+        if (pt.life <= 0) particles.splice(i, 1);
+      }
+
+      // Next level
+      if (bricks.length === 0) {
+        level++;
+        score += 100;
+        updateHUD();
+        createLevel(level);
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, W, H);
+
+      // Subtle starfield
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      for (let i = 0; i < 30; i++) {
+        const sx = (i * 97) % W;
+        const sy = (i * 151 + level * 29) % H;
+        ctx.fillRect(sx, sy, 2, 2);
+      }
+
+      // Bricks
+      for (const br of bricks) {
+        ctx.fillStyle = br.color;
+        ctx.beginPath();
+        ctx.roundRect(br.x, br.y, br.w, br.h, 6);
+        ctx.fill();
+        if (br.hp > 1) {
+          ctx.strokeStyle = "#fff";
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+      }
+
+      // Powerups
+      for (const p of powerups) {
+        ctx.fillStyle = p.type === "+1" ? "#22c55e" : p.type === "W" ? "#38bdf8" : "#facc15";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#090d16";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(p.type, p.x, p.y + 0.5);
+      }
+
+      // Paddle
+      const pGrad = ctx.createLinearGradient(paddle.x, 0, paddle.x + paddle.w, 0);
+      pGrad.addColorStop(0, "#38bdf8");
+      pGrad.addColorStop(1, "#a855f7");
+      ctx.fillStyle = pGrad;
+      ctx.beginPath();
+      ctx.roundRect(paddle.x, paddle.y, paddle.w, paddle.h, 9);
+      ctx.fill();
+
+      // Balls
+      for (const b of balls) {
+        ctx.fillStyle = "#f8fafc";
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Particles
+      for (const pt of particles) {
+        ctx.globalAlpha = Math.max(0, pt.life / 24);
+        ctx.fillStyle = pt.color;
+        ctx.fillRect(pt.x, pt.y, 4, 4);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
